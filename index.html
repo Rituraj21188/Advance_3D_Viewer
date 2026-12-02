@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0" />
-  <title>3D Model Viewer</title>
+  <title>3D Drone Inspection & Model Viewer</title>
   <style>
     * {
       box-sizing: border-box;
@@ -22,15 +22,17 @@
       width: 100%;
       height: 100%;
       display: block;
+      position: relative;
+      cursor: grab;
+    }
+    #canvas-container:active {
+      cursor: grabbing;
     }
 
     /* Loading Overlay */
     #loading-overlay {
       position: absolute;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
+      inset: 0;
       background: rgba(18, 18, 20, 0.95);
       display: flex;
       flex-direction: column;
@@ -81,7 +83,7 @@
       justify-content: space-between;
       align-items: flex-start;
       pointer-events: none;
-      z-index: 10;
+      z-index: 20;
       gap: 8px;
     }
     .control-group {
@@ -104,7 +106,7 @@
       align-items: center;
       gap: 5px;
       user-select: none;
-      transition: all 0.2s ease;
+      transition: background 0.18s ease, border-color 0.18s ease, transform 0.12s ease;
       -webkit-tap-highlight-color: transparent;
     }
     .btn:hover {
@@ -119,8 +121,14 @@
       border-color: #3b82f6;
       color: #ffffff;
     }
+    .btn.drone-active {
+      background: #0891b2;
+      border-color: #22d3ee;
+      color: #ffffff;
+      box-shadow: 0 0 14px rgba(34, 211, 238, 0.4);
+    }
 
-    /* Mobile / Android Gesture Status Badge */
+    /* Input / Gesture Status Badge */
     #touch-status {
       position: absolute;
       top: 66px;
@@ -136,9 +144,8 @@
       align-items: center;
       gap: 6px;
       pointer-events: auto;
-      z-index: 10;
+      z-index: 20;
       user-select: none;
-      transition: all 0.2s ease;
     }
     #touch-status .indicator {
       width: 7px;
@@ -146,7 +153,6 @@
       border-radius: 50%;
       background: #22c55e;
       box-shadow: 0 0 6px #22c55e;
-      transition: background 0.2s ease;
     }
     #touch-status.active {
       color: #38bdf8;
@@ -163,12 +169,237 @@
       color: #64748b;
     }
 
-    /* Bottom Reset Button */
+    /* Drone HUD Telemetry + Live Altitude & Pitch Tuning */
+    #drone-hud {
+      position: absolute;
+      top: 66px;
+      right: 14px;
+      background: rgba(8, 47, 73, 0.92);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(34, 211, 238, 0.45);
+      border-radius: 12px;
+      padding: 10px 12px;
+      color: #e0f2fe;
+      font-size: 11px;
+      z-index: 20;
+      display: none;
+      flex-direction: column;
+      gap: 7px;
+      min-width: 248px;
+      pointer-events: auto;
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+    }
+    #drone-hud.visible {
+      display: flex;
+    }
+    .hud-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .hud-label {
+      color: #22d3ee;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+    }
+    .hud-val {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #ffffff;
+    }
+    .flight-modes {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      margin-top: 2px;
+    }
+    .mode-pill {
+      background: rgba(15, 23, 42, 0.75);
+      border: 1px solid rgba(125, 211, 252, 0.25);
+      color: #bae6fd;
+      padding: 5px 4px;
+      border-radius: 6px;
+      font-size: 10.5px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: center;
+      transition: all 0.15s ease;
+    }
+    .mode-pill:hover {
+      background: rgba(14, 116, 144, 0.55);
+    }
+    .mode-pill.active {
+      background: #06b6d4;
+      border-color: #67e8f9;
+      color: #082f49;
+      font-weight: 700;
+    }
+    .hud-slider {
+      width: 125px;
+      accent-color: #22d3ee;
+      cursor: pointer;
+    }
+
+    /* 3D Pointer Hotspot Nodes */
+    #hotspots-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+      z-index: 15;
+    }
+    .hotspot-pin {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 34px;
+      height: 34px;
+      margin-left: -17px;
+      margin-top: -17px;
+      border-radius: 50%;
+      background: #ffffff;
+      border: 3px solid #1e293b;
+      color: #0f172a;
+      font-weight: 800;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45), 0 0 0 2px rgba(255, 255, 255, 0.65);
+      cursor: pointer;
+      pointer-events: auto;
+      user-select: none;
+      will-change: transform, opacity;
+      transition: background 0.2s ease, opacity 0.25s ease, border-color 0.2s ease;
+    }
+    .hotspot-pin:hover,
+    .hotspot-pin.selected {
+      background: #0f172a;
+      color: #ffffff;
+      border-color: #38bdf8;
+      z-index: 18;
+    }
+    .hotspot-pin.camera-pin {
+      width: 40px;
+      height: 40px;
+      margin-left: -20px;
+      margin-top: -20px;
+      border-width: 3.5px;
+    }
+    .hotspot-pin.occluded {
+      opacity: 0.26;
+    }
+
+    /* Annotation Info Card */
+    #info-card {
+      position: absolute;
+      bottom: 64px;
+      left: 14px;
+      width: min(340px, calc(100vw - 28px));
+      background: rgba(15, 23, 42, 0.92);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 14px;
+      padding: 14px 16px;
+      color: #f8fafc;
+      z-index: 25;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+      display: none;
+      pointer-events: auto;
+    }
+    #info-card.visible {
+      display: block;
+    }
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+      gap: 8px;
+    }
+    .card-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: #38bdf8;
+    }
+    .card-close {
+      background: rgba(255, 255, 255, 0.1);
+      border: none;
+      color: #cbd5e1;
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    .card-title {
+      font-size: 15px;
+      font-weight: 700;
+      margin-bottom: 6px;
+      color: #ffffff;
+    }
+    .card-desc {
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: #cbd5e1;
+      margin-bottom: 10px;
+    }
+    .card-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-top: 8px;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      font-size: 11px;
+      color: #94a3b8;
+    }
+    .card-nav {
+      display: flex;
+      gap: 6px;
+    }
+    .card-nav button {
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      color: #fff;
+      padding: 4px 9px;
+      border-radius: 6px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .card-nav button:hover {
+      background: #2563eb;
+    }
+
+    /* Coordinate Picker Toast */
+    #coord-toast {
+      position: absolute;
+      bottom: 64px;
+      right: 18px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid #f59e0b;
+      color: #fef3c7;
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 11px;
+      font-family: ui-monospace, monospace;
+      z-index: 30;
+      display: none;
+      pointer-events: auto;
+    }
+
+    /* Bottom Bar */
     #bottom-bar {
       position: absolute;
       bottom: 18px;
       right: 18px;
-      z-index: 10;
+      display: flex;
+      gap: 6px;
+      z-index: 20;
     }
   </style>
 
@@ -202,20 +433,79 @@
 
     <!-- Features -->
     <div class="control-group">
+      <button class="btn" id="btn-drone-orbit">🚁 Drone Flight: OFF</button>
+      <button class="btn active" id="btn-pins">📍 Pins: ON</button>
       <button class="btn" id="btn-contours">🗺️ Contours: OFF</button>
       <button class="btn" id="btn-labels">🏷️ Labels: ON</button>
+      <button class="btn active" id="btn-fast-render" title="Unlit photogrammetry texture mode for max FPS">⚡ Turbo FPS: ON</button>
       <button class="btn" id="btn-autorotate">⟳ Auto-Rotate: OFF</button>
     </div>
   </div>
 
-  <!-- Touch Notification Badge -->
+  <!-- Input / FPS Status Badge -->
   <div id="touch-status">
     <span class="indicator"></span>
-    <span id="touch-status-text">Touch Controls Active</span>
+    <span id="touch-status-text">60 FPS • Ready</span>
     <span class="close-hint" id="touch-close" title="Dismiss">✕</span>
   </div>
 
+  <!-- Drone Trajectory HUD + Live Altitude & Pitch Tuning -->
+  <div id="drone-hud">
+    <div class="hud-row">
+      <span class="hud-label">UAV TRAJECTORY</span>
+      <span class="hud-val" id="hud-heading">HDG 000°</span>
+    </div>
+    <div class="flight-modes">
+      <button class="mode-pill active" data-mode="orbit">360° Orbit</button>
+      <button class="mode-pill" data-mode="flyby">Low Fly-By</button>
+      <button class="mode-pill" data-mode="figure8">Figure-8</button>
+    </div>
+    <div class="hud-row">
+      <span style="color:#94a3b8;">Altitude Trim</span>
+      <input type="range" id="orbit-alt" class="hud-slider" min="-0.25" max="0.60" step="0.01" value="0.00" />
+    </div>
+    <div class="hud-row">
+      <span style="color:#94a3b8;">Camera Pitch</span>
+      <input type="range" id="orbit-pitch" class="hud-slider" min="-0.35" max="0.35" step="0.01" value="0.05" />
+    </div>
+    <div class="hud-row">
+      <span style="color:#94a3b8;">Flight Speed</span>
+      <input type="range" id="orbit-speed" class="hud-slider" min="0.04" max="0.35" step="0.01" value="0.11" />
+    </div>
+    <div class="hud-row" style="padding-top:2px; border-top:1px solid rgba(125,211,252,0.18);">
+      <label style="color:#bae6fd; display:flex; align-items:center; gap:5px; cursor:pointer;">
+        <input type="checkbox" id="toggle-path-vis" checked style="accent-color:#22d3ee;" />
+        Show 3D Path
+      </label>
+      <span class="hud-val" id="hud-alt">-- m</span>
+    </div>
+  </div>
+
+  <!-- 2D Projected Hotspot Pins Container -->
+  <div id="hotspots-layer"></div>
+
+  <!-- Info Drawer for Selected Pointer Node -->
+  <div id="info-card">
+    <div class="card-header">
+      <span class="card-badge" id="card-badge">NODE #1</span>
+      <button class="card-close" id="card-close">✕</button>
+    </div>
+    <div class="card-title" id="card-title">Structure Overview</div>
+    <div class="card-desc" id="card-desc">Detailed photogrammetry inspection point.</div>
+    <div class="card-meta">
+      <span id="card-coords">XYZ: 0.0, 0.0, 0.0</span>
+      <div class="card-nav">
+        <button id="prev-pin">◀ Prev</button>
+        <button id="next-pin">Next ▶</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Shift+Click Coordinate Helper -->
+  <div id="coord-toast"></div>
+
   <div id="bottom-bar">
+    <button class="btn" id="btn-pick" title="Tap model to copy 3D coordinates">🎯 Pick Coord: OFF</button>
     <button class="btn" id="btn-reset">↺ Reset View</button>
   </div>
 
@@ -227,33 +517,48 @@
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 
-    // 1. Scene & Renderer Setup
+    // 1. Scene & GPU-Optimized Renderer Setup
     const container = document.getElementById('canvas-container');
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x121214);
 
-    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 2000);
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.2, 1500);
     camera.position.set(0, 2, 5);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    // Cap pixelRatio on desktop so integrated GPUs don't choke on 4K/HiDPI screens
+    const targetPixelRatio = isMobile ? Math.min(window.devicePixelRatio, 1.75) : Math.min(window.devicePixelRatio, 1.25);
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: false, // Photogrammetry meshes have noisy high-freq textures; disabling MSAA boosts FPS significantly
+      powerPreference: 'high-performance',
+      stencil: false
+    });
+    renderer.setPixelRatio(targetPixelRatio);
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.0;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(renderer.domElement);
 
-    // 2. Touch Controls for Android & Desktop
+    // 2. Smooth Desktop & Mobile OrbitControls
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
-    controls.dampingFactor = 0.05;
+    controls.dampingFactor = 0.08;
+    // Lower rotateSpeed on desktop prevents jumpy mouse movement
+    controls.rotateSpeed = isMobile ? 0.85 : 0.48;
+    controls.panSpeed = isMobile ? 0.85 : 0.65;
+    controls.zoomSpeed = 0.75;
     controls.screenSpacePanning = true;
     controls.autoRotate = false;
-    controls.autoRotateSpeed = 2.0;
+    controls.autoRotateSpeed = 1.4;
 
     controls.touches = {
       ONE: THREE.TOUCH.ROTATE,
       TWO: THREE.TOUCH.DOLLY_PAN
     };
+
+    // Track active pointer drag to completely disable heavy raycasting during rotation
+    let isUserInteracting = false;
+    let occlusionCooldown = 0;
 
     const touchBadge = document.getElementById('touch-status');
     const touchText = document.getElementById('touch-status-text');
@@ -263,17 +568,12 @@
 
     window.addEventListener('touchstart', (e) => {
       touchBadge.classList.add('active');
-      if (e.touches.length === 1) {
-        touchText.innerText = '1-Finger Orbiting';
-      } else if (e.touches.length >= 2) {
-        touchText.innerText = '2-Finger Zoom / Pan';
-      }
+      touchText.innerText = e.touches.length === 1 ? '1-Finger Orbiting' : '2-Finger Zoom / Pan';
     }, { passive: true });
 
     window.addEventListener('touchend', (e) => {
       if (e.touches.length === 0) {
         touchBadge.classList.remove('active');
-        touchText.innerText = 'Touch Controls Ready';
       }
     }, { passive: true });
 
@@ -302,7 +602,6 @@
 
     function setBackground(theme) {
       scene.background = bgThemes[theme];
-      renderer.toneMappingExposure = (theme === 'light') ? 0.9 : 1.0;
     }
 
     const bgBtns = [
@@ -321,19 +620,348 @@
       });
     });
 
-    // 4. Studio Lighting Rig
-    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x475569, 1.2);
+    // 4. Studio Lighting Rig (Used when Turbo FPS is toggled OFF)
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x475569, 1.3);
     hemiLight.position.set(0, 30, 0);
 
-    const keyLight = new THREE.DirectionalLight(0xffffff, 2.0);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.8);
     keyLight.position.set(12, 18, 14);
 
-    const fillLight = new THREE.DirectionalLight(0xffffff, 0.9);
-    fillLight.position.set(-12, 10, -10);
+    scene.add(hemiLight, keyLight);
 
-    scene.add(hemiLight, keyLight, fillLight);
+    // 5. Global State for Model, Materials, Drone Flight & Hotspots
+    let loadedModel = null;
+    let modelMaxDim = 10;
+    let modelSize = new THREE.Vector3(10, 4, 10);
+    let initialCameraState = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
+    let turboRenderMode = true;
+    const materialCache = new Map(); // Stores { original, unlit } per mesh
 
-    // 5. Load Model & Contours
+    function applyRenderMode(useTurbo) {
+      turboRenderMode = useTurbo;
+      if (!loadedModel) return;
+      loadedModel.traverse((child) => {
+        if (child.isMesh && materialCache.has(child.uuid)) {
+          const entry = materialCache.get(child.uuid);
+          child.material = useTurbo ? entry.unlit : entry.original;
+        }
+      });
+    }
+
+    // Smooth Camera Fly-To Animation State
+    let cameraFlight = {
+      active: false,
+      progress: 0,
+      startPos: new THREE.Vector3(),
+      endPos: new THREE.Vector3(),
+      startTarget: new THREE.Vector3(),
+      endTarget: new THREE.Vector3()
+    };
+
+    // Multi-Style Drone Trajectory System
+    const droneOrbitGroup = new THREE.Group();
+    droneOrbitGroup.visible = false;
+    scene.add(droneOrbitGroup);
+
+    let droneFlightState = {
+      active: false,
+      mode: 'orbit',
+      u: 0,
+      speed: 0.11,
+      altTrim: 0.0,
+      pitchTrim: 0.05,
+      showPath: true,
+      camCurve: null,
+      lookCurve: null,
+      droneMarker: null
+    };
+
+    function buildDroneTrajectory(mode) {
+      droneOrbitGroup.clear();
+      const maxDim = modelMaxDim;
+      const sx = modelSize.x;
+      const sy = modelSize.y;
+      const sz = modelSize.z;
+      const altOffset = droneFlightState.altTrim * maxDim;
+      const pitchOffset = droneFlightState.pitchTrim * maxDim;
+
+      const camPoints = [];
+      const lookPoints = [];
+
+      if (mode === 'orbit') {
+        const rX = Math.max(sx * 0.72, maxDim * 0.65);
+        const rZ = Math.max(sz * 0.72, maxDim * 0.65);
+        const baseY = sy * 0.55 + maxDim * 0.24 + altOffset;
+        const steps = 64;
+        for (let i = 0; i < steps; i++) {
+          const theta = (i / steps) * Math.PI * 2;
+          camPoints.push(new THREE.Vector3(
+            Math.cos(theta) * rX,
+            baseY + Math.sin(theta * 2) * (maxDim * 0.04),
+            Math.sin(theta) * rZ
+          ));
+          lookPoints.push(new THREE.Vector3(0, sy * 0.04 + pitchOffset, 0));
+        }
+      } else if (mode === 'flyby') {
+        const skimY = sy * 0.16 + maxDim * 0.045 + altOffset;
+        const bridgeDipY = skimY - maxDim * 0.015;
+        const returnArcY = skimY + maxDim * 0.085;
+        const spanX = sx * 0.62;
+        const spanZ = sz * 0.42;
+
+        camPoints.push(
+          new THREE.Vector3(-spanX, skimY + maxDim * 0.02, spanZ * 0.75),
+          new THREE.Vector3(-spanX * 0.35, skimY, spanZ * 0.18),
+          new THREE.Vector3(0.0, bridgeDipY, -0.04),
+          new THREE.Vector3(spanX * 0.38, skimY + maxDim * 0.01, -spanZ * 0.22),
+          new THREE.Vector3(spanX, skimY + maxDim * 0.03, -spanZ * 0.75),
+          new THREE.Vector3(spanX * 0.45, returnArcY, -spanZ * 0.98),
+          new THREE.Vector3(-spanX * 0.45, returnArcY, spanZ * 0.98)
+        );
+
+        const lookY = sy * 0.02 + pitchOffset;
+        lookPoints.push(
+          new THREE.Vector3(-sx * 0.12, lookY, sz * 0.08),
+          new THREE.Vector3(sx * 0.10, lookY, -sz * 0.06),
+          new THREE.Vector3(sx * 0.28, lookY, -sz * 0.18),
+          new THREE.Vector3(sx * 0.42, lookY, -sz * 0.28),
+          new THREE.Vector3(sx * 0.10, lookY, -sz * 0.10),
+          new THREE.Vector3(-sx * 0.08, lookY, 0.0),
+          new THREE.Vector3(-sx * 0.18, lookY, sz * 0.12)
+        );
+      } else if (mode === 'figure8') {
+        const rX = sx * 0.68;
+        const rZ = sz * 0.55;
+        const baseY = sy * 0.52 + maxDim * 0.20 + altOffset;
+        const steps = 80;
+        for (let i = 0; i < steps; i++) {
+          const t = (i / steps) * Math.PI * 2;
+          camPoints.push(new THREE.Vector3(
+            Math.sin(t) * rX,
+            baseY + Math.cos(t * 2) * (maxDim * 0.05),
+            Math.sin(t * 2) * rZ * 0.65
+          ));
+          lookPoints.push(new THREE.Vector3(
+            Math.sin(t) * (sx * 0.12),
+            sy * 0.05 + pitchOffset,
+            0
+          ));
+        }
+      }
+
+      droneFlightState.camCurve = new THREE.CatmullRomCurve3(camPoints, true, 'centripetal');
+      droneFlightState.lookCurve = new THREE.CatmullRomCurve3(lookPoints, true, 'centripetal');
+
+      const sampledPts = droneFlightState.camCurve.getSpacedPoints(120);
+      const pathGeom = new THREE.BufferGeometry().setFromPoints(sampledPts);
+      const pathMat = new THREE.LineDashedMaterial({
+        color: 0x22d3ee,
+        dashSize: maxDim * 0.025,
+        gapSize: maxDim * 0.012,
+        transparent: true,
+        opacity: 0.85
+      });
+      const orbitLine = new THREE.Line(pathGeom, pathMat);
+      orbitLine.computeLineDistances();
+      droneOrbitGroup.add(orbitLine);
+
+      const wpGeom = new THREE.SphereGeometry(maxDim * 0.0065, 8, 8);
+      const wpMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+      for (let i = 0; i < 10; i++) {
+        const pt = droneFlightState.camCurve.getPointAt(i / 10);
+        const wp = new THREE.Mesh(wpGeom, wpMat);
+        wp.position.copy(pt);
+        droneOrbitGroup.add(wp);
+      }
+
+      const droneGeom = new THREE.SphereGeometry(maxDim * 0.014, 12, 12);
+      const droneMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+      const droneMarker = new THREE.Mesh(droneGeom, droneMat);
+      droneOrbitGroup.add(droneMarker);
+      droneFlightState.droneMarker = droneMarker;
+    }
+
+    // 6. Pointer Information Nodes (Hotspots) System
+    const hotspotsLayer = document.getElementById('hotspots-layer');
+    const infoCard = document.getElementById('info-card');
+    let pinsVisible = true;
+    let activePinIndex = -1;
+    let hotspotItems = [];
+
+    function createDefaultHotspots(size) {
+      const defs = [
+        {
+          id: '1',
+          type: 'number',
+          badge: 'NODE #1 • LOWER BASIN',
+          title: 'Primary Circular Structure (West)',
+          desc: 'Reinforced concrete perimeter wall with active formwork scaffolding and stepped radial foundation apron.',
+          relPos: new THREE.Vector3(-0.22, 0.08, 0.14),
+          camOffset: new THREE.Vector3(-0.48, 0.38, 0.48)
+        },
+        {
+          id: '2',
+          type: 'number',
+          badge: 'NODE #2 • UPPER BASIN',
+          title: 'Secondary Elevated Structure (East)',
+          desc: 'Upper terraced circular tank featuring central valve chamber housing and timber-steel external shoring.',
+          relPos: new THREE.Vector3(0.18, 0.14, -0.10),
+          camOffset: new THREE.Vector3(0.48, 0.42, -0.42)
+        },
+        {
+          id: '3',
+          type: 'number',
+          badge: 'NODE #3 • INTERCONNECT',
+          title: 'Central Connecting Bridge & Channel',
+          desc: 'Elevated structural walkway and utility conduit linking both circular basins across the graded embankment.',
+          relPos: new THREE.Vector3(-0.02, 0.10, 0.02),
+          camOffset: new THREE.Vector3(-0.15, 0.40, 0.45)
+        },
+        {
+          id: '4',
+          type: 'number',
+          badge: 'NODE #4 • EARTHWORKS',
+          title: 'Graded Soil Slope & Perimeter Retaining',
+          desc: 'Compacted laterite earthwork embankment with vegetation buffer boundary and drainage trenching.',
+          relPos: new THREE.Vector3(0.28, 0.04, 0.22),
+          camOffset: new THREE.Vector3(0.55, 0.32, 0.52)
+        },
+        {
+          id: 'cam',
+          type: 'camera',
+          badge: 'AERIAL OBLIQUE VIEWPOINT',
+          title: 'High-Altitude Drone Overview',
+          desc: 'Full-site 3D photogrammetric inspection angle capturing spatial alignment, earthwork volume, and staging area.',
+          relPos: new THREE.Vector3(0.02, 0.24, -0.04),
+          camOffset: new THREE.Vector3(-0.35, 0.68, 0.72)
+        }
+      ];
+
+      hotspotsLayer.innerHTML = '';
+      hotspotItems = defs.map((item, idx) => {
+        const worldPos = new THREE.Vector3(
+          item.relPos.x * size.x,
+          item.relPos.y * size.y,
+          item.relPos.z * size.z
+        );
+        const camPos = worldPos.clone().add(
+          new THREE.Vector3(
+            item.camOffset.x * modelMaxDim,
+            item.camOffset.y * modelMaxDim,
+            item.camOffset.z * modelMaxDim
+          )
+        );
+
+        const el = document.createElement('div');
+        el.className = 'hotspot-pin' + (item.type === 'camera' ? ' camera-pin' : '');
+        if (item.type === 'camera') {
+          el.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M9 3L7.17 5H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2h-3.17L15 3H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.65 0-3 1.35-3 3s1.35 3 3 3 3-1.35 3-3-1.35-3-3-3z"/>
+          </svg>`;
+        } else {
+          el.textContent = item.id;
+        }
+
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          selectHotspot(idx);
+        });
+
+        hotspotsLayer.appendChild(el);
+        return { ...item, worldPos, camPos, el };
+      });
+    }
+
+    function selectHotspot(index) {
+      if (index < 0 || index >= hotspotItems.length) return;
+      activePinIndex = index;
+      const item = hotspotItems[index];
+
+      if (droneFlightState.active) {
+        toggleDroneFlight(false);
+      }
+
+      hotspotItems.forEach((h, i) => {
+        h.el.classList.toggle('selected', i === index);
+      });
+
+      document.getElementById('card-badge').textContent = item.badge;
+      document.getElementById('card-title').textContent = item.title;
+      document.getElementById('card-desc').textContent = item.desc;
+      document.getElementById('card-coords').textContent =
+        `XYZ: ${item.worldPos.x.toFixed(2)}, ${item.worldPos.y.toFixed(2)}, ${item.worldPos.z.toFixed(2)}`;
+      infoCard.classList.add('visible');
+
+      controls.enableDamping = false;
+      cameraFlight.active = true;
+      cameraFlight.progress = 0;
+      cameraFlight.startPos.copy(camera.position);
+      cameraFlight.endPos.copy(item.camPos);
+      cameraFlight.startTarget.copy(controls.target);
+      cameraFlight.endTarget.copy(item.worldPos);
+    }
+
+    document.getElementById('card-close').addEventListener('click', () => {
+      infoCard.classList.remove('visible');
+      activePinIndex = -1;
+      hotspotItems.forEach(h => h.el.classList.remove('selected'));
+    });
+
+    document.getElementById('prev-pin').addEventListener('click', () => {
+      selectHotspot((activePinIndex - 1 + hotspotItems.length) % hotspotItems.length);
+    });
+
+    document.getElementById('next-pin').addEventListener('click', () => {
+      selectHotspot((activePinIndex + 1) % hotspotItems.length);
+    });
+
+    // Ultra-lightweight 2D Screen Projection (Never raycasts during mouse/touch drag)
+    const projVec = new THREE.Vector3();
+    const raycaster = new THREE.Raycaster();
+    raycaster.firstHitOnly = true;
+
+    function runOcclusionCheck() {
+      if (!loadedModel || !pinsVisible || hotspotItems.length === 0) return;
+      hotspotItems.forEach((item) => {
+        const dir = item.worldPos.clone().sub(camera.position);
+        const distToPin = dir.length();
+        raycaster.set(camera.position, dir.normalize());
+        const hits = raycaster.intersectObject(loadedModel, true);
+        const isOccluded = hits.length > 0 && (hits[0].distance < distToPin - modelMaxDim * 0.03);
+        item.el.classList.toggle('occluded', isOccluded);
+      });
+    }
+
+    function updateHotspotsProjection() {
+      if (!pinsVisible || hotspotItems.length === 0) {
+        hotspotsLayer.style.display = 'none';
+        return;
+      }
+      hotspotsLayer.style.display = 'block';
+
+      const widthHalf = window.innerWidth / 2;
+      const heightHalf = window.innerHeight / 2;
+
+      for (let i = 0; i < hotspotItems.length; i++) {
+        const item = hotspotItems[i];
+        projVec.copy(item.worldPos).project(camera);
+
+        if (projVec.z > 1) {
+          item.el.style.display = 'none';
+          continue;
+        }
+
+        const x = (projVec.x * widthHalf) + widthHalf;
+        const y = -(projVec.y * heightHalf) + heightHalf;
+
+        item.el.style.display = 'flex';
+        const scaleStr = item.el.classList.contains('selected') ? ' scale(1.22)' :
+                         (item.el.classList.contains('occluded') ? ' scale(0.85)' : '');
+        item.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)${scaleStr}`;
+      }
+    }
+
+    // 7. Load Model & Optimize Geometries/Materials for Desktop & Mobile
     const dracoLoader = new DRACOLoader();
     dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
 
@@ -341,7 +969,6 @@
     gltfLoader.setDRACOLoader(dracoLoader);
 
     const MODEL_PATH = './3DModel-v1.glb';
-    let initialCameraState = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
 
     const progressBar = document.getElementById('progress-bar');
     const progressText = document.getElementById('progress-text');
@@ -358,6 +985,28 @@
       MODEL_PATH,
       (gltf) => {
         const model = gltf.scene;
+        loadedModel = model;
+
+        // Precompute bounding spheres + cache unlit MeshBasicMaterial for instant 60fps rendering
+        model.traverse((child) => {
+          if (child.isMesh) {
+            child.frustumCulled = true;
+            if (child.geometry) {
+              child.geometry.computeBoundingSphere();
+            }
+            const origMat = child.material;
+            const unlitMat = new THREE.MeshBasicMaterial({
+              map: origMat.map || null,
+              color: origMat.map ? 0xffffff : (origMat.color || 0xcccccc),
+              vertexColors: Boolean(origMat.vertexColors),
+              side: origMat.side
+            });
+            materialCache.set(child.uuid, { original: origMat, unlit: unlitMat });
+            if (turboRenderMode) {
+              child.material = unlitMat;
+            }
+          }
+        });
 
         const box = new THREE.Box3().setFromObject(model);
         const center = box.getCenter(new THREE.Vector3());
@@ -366,17 +1015,29 @@
         model.position.sub(center);
         scene.add(model);
 
+        modelSize.copy(size);
         const maxDim = Math.max(size.x, size.y, size.z);
+        modelMaxDim = maxDim;
         const fov = camera.fov * (Math.PI / 180);
         let cameraZ = Math.abs(maxDim / 2 / Math.tan(fov / 2)) * 1.5;
+
+        camera.near = Math.max(0.05, maxDim * 0.005);
+        camera.far = Math.max(500, maxDim * 25);
+        camera.updateProjectionMatrix();
 
         camera.position.set(0, maxDim * 0.45, cameraZ);
         camera.lookAt(0, 0, 0);
         controls.target.set(0, 0, 0);
+        controls.minDistance = maxDim * 0.08;
+        controls.maxDistance = maxDim * 4.5;
+        controls.update();
 
         initialCameraState.pos.copy(camera.position);
         initialCameraState.target.copy(controls.target);
 
+        buildDroneTrajectory(droneFlightState.mode);
+        createDefaultHotspots(size);
+        runOcclusionCheck();
         loadContours('./contours.geojson', box, center, maxDim);
 
         overlay.style.opacity = '0';
@@ -398,14 +1059,13 @@
       }
     );
 
-    // 6. 3D Text Badge Generator for Elevations
+    // 8. 3D Text Badge Generator for Elevations
     function makeElevationSprite(text, scale) {
       const c = document.createElement('canvas');
       c.width = 256;
       c.height = 96;
       const ctx = c.getContext('2d');
 
-      // Rounded badge pill
       ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
       ctx.strokeStyle = '#f59e0b';
       ctx.lineWidth = 4;
@@ -414,7 +1074,6 @@
       ctx.fill();
       ctx.stroke();
 
-      // Bold text
       ctx.fillStyle = '#ffffff';
       ctx.font = 'bold 36px -apple-system, sans-serif';
       ctx.textAlign = 'center';
@@ -437,7 +1096,7 @@
       return sprite;
     }
 
-    // 7. Robust Contour & Label Processor
+    // 9. Contour & Label Processor
     function loadContours(url, modelBox, modelCenter, maxDim) {
       fetch(url)
         .then((res) => {
@@ -453,8 +1112,8 @@
 
           geojson.features.forEach((f) => {
             if (!f.geometry) return;
-            const coordsList = f.geometry.type === 'MultiLineString' 
-              ? f.geometry.coordinates 
+            const coordsList = f.geometry.type === 'MultiLineString'
+              ? f.geometry.coordinates
               : [f.geometry.coordinates];
 
             const propElev = (f.properties && f.properties.ELEV != null) ? Number(f.properties.ELEV) : 0;
@@ -484,10 +1143,8 @@
           const modelSpanX = modelBox.max.x - modelBox.min.x;
           const scale = (modelSpanX > 0 && Math.abs(geoSpanX - modelSpanX) > 2) ? (modelSpanX / geoSpanX) : 1.0;
 
-          // Crucial: polygonOffset and depthWrite: false prevent ground occlusion
           const normalLineMaterial = new THREE.LineBasicMaterial({
             color: 0xf59e0b,
-            linewidth: 1.5,
             depthTest: true,
             depthWrite: false,
             polygonOffset: true,
@@ -497,7 +1154,6 @@
 
           const indexLineMaterial = new THREE.LineBasicMaterial({
             color: 0xfbbf24,
-            linewidth: 3,
             depthTest: true,
             depthWrite: false,
             polygonOffset: true,
@@ -514,7 +1170,6 @@
 
             poly.forEach(([gx, gy, gz]) => {
               const x = (gx - geoCenterX) * scale;
-              // +0.35m vertical elevation offset lifts lines off ground polygons
               const y = ((gz - geoCenterZ) * scale) + 0.35;
               const z = -((gy - geoCenterY) * scale);
 
@@ -526,7 +1181,6 @@
             lineMesh.renderOrder = 200;
             contourGroup.add(lineMesh);
 
-            // Add Elevation Label badge on representative contour curves
             if (poly.length > 8 && !labeledElevations.has(elevation)) {
               labeledElevations.add(elevation);
               const midIdx = Math.floor(points.length / 2);
@@ -546,47 +1200,164 @@
         });
     }
 
-    // 8. UI Button Listeners
+    // 10. UI Button & Drone Trajectory Mode Listeners
+    const droneOrbitBtn = document.getElementById('btn-drone-orbit');
+    const droneHud = document.getElementById('drone-hud');
+
+    function toggleDroneFlight(forceState) {
+      droneFlightState.active = (typeof forceState === 'boolean') ? forceState : !droneFlightState.active;
+      droneOrbitGroup.visible = droneFlightState.active && droneFlightState.showPath;
+
+      if (droneFlightState.active) {
+        cameraFlight.active = false;
+        controls.autoRotate = false;
+        controls.enableDamping = false;
+        autoRotateBtn.classList.remove('active');
+        autoRotateBtn.innerText = '⟳ Auto-Rotate: OFF';
+
+        droneOrbitBtn.classList.add('drone-active');
+        droneOrbitBtn.innerText = '🚁 Drone Flight: ON';
+        droneHud.classList.add('visible');
+      } else {
+        controls.enableDamping = true;
+        controls.update();
+        droneOrbitBtn.classList.remove('drone-active');
+        droneOrbitBtn.innerText = '🚁 Drone Flight: OFF';
+        droneHud.classList.remove('visible');
+      }
+    }
+
+    droneOrbitBtn.addEventListener('click', () => toggleDroneFlight());
+
+    document.querySelectorAll('.mode-pill').forEach((pill) => {
+      pill.addEventListener('click', () => {
+        document.querySelectorAll('.mode-pill').forEach(p => p.classList.remove('active'));
+        pill.classList.add('active');
+        droneFlightState.mode = pill.dataset.mode;
+        droneFlightState.u = 0;
+        buildDroneTrajectory(droneFlightState.mode);
+        droneOrbitGroup.visible = droneFlightState.active && droneFlightState.showPath;
+      });
+    });
+
+    document.getElementById('orbit-alt').addEventListener('input', (e) => {
+      droneFlightState.altTrim = parseFloat(e.target.value);
+      buildDroneTrajectory(droneFlightState.mode);
+      droneOrbitGroup.visible = droneFlightState.active && droneFlightState.showPath;
+    });
+
+    document.getElementById('orbit-pitch').addEventListener('input', (e) => {
+      droneFlightState.pitchTrim = parseFloat(e.target.value);
+      buildDroneTrajectory(droneFlightState.mode);
+      droneOrbitGroup.visible = droneFlightState.active && droneFlightState.showPath;
+    });
+
+    document.getElementById('orbit-speed').addEventListener('input', (e) => {
+      droneFlightState.speed = parseFloat(e.target.value);
+    });
+
+    document.getElementById('toggle-path-vis').addEventListener('change', (e) => {
+      droneFlightState.showPath = e.target.checked;
+      droneOrbitGroup.visible = droneFlightState.active && droneFlightState.showPath;
+    });
+
+    // Pause heavy raycasts during manual mouse/touch dragging; run once on release
+    controls.addEventListener('start', () => {
+      isUserInteracting = true;
+      cameraFlight.active = false;
+      if (droneFlightState.active) {
+        toggleDroneFlight(false);
+      }
+      controls.enableDamping = true;
+    });
+
+    controls.addEventListener('end', () => {
+      isUserInteracting = false;
+      occlusionCooldown = 0.15;
+    });
+
+    const pinsBtn = document.getElementById('btn-pins');
+    pinsBtn.addEventListener('click', () => {
+      pinsVisible = !pinsVisible;
+      pinsBtn.classList.toggle('active', pinsVisible);
+      pinsBtn.innerText = pinsVisible ? '📍 Pins: ON' : '📍 Pins: OFF';
+      if (!pinsVisible) infoCard.classList.remove('visible');
+      else runOcclusionCheck();
+    });
+
     const contourBtn = document.getElementById('btn-contours');
     contourBtn.addEventListener('click', () => {
       contourGroup.visible = !contourGroup.visible;
-      if (contourGroup.visible) {
-        contourBtn.classList.add('active');
-        contourBtn.innerText = '🗺️ Contours: ON';
-      } else {
-        contourBtn.classList.remove('active');
-        contourBtn.innerText = '🗺️ Contours: OFF';
-      }
+      contourBtn.classList.toggle('active', contourGroup.visible);
+      contourBtn.innerText = contourGroup.visible ? '🗺️ Contours: ON' : '🗺️ Contours: OFF';
     });
 
     const labelsBtn = document.getElementById('btn-labels');
     labelsBtn.addEventListener('click', () => {
       labelGroup.visible = !labelGroup.visible;
-      if (labelGroup.visible) {
-        labelsBtn.classList.add('active');
-        labelsBtn.innerText = '🏷️ Labels: ON';
-      } else {
-        labelsBtn.classList.remove('active');
-        labelsBtn.innerText = '🏷️ Labels: OFF';
-      }
+      labelsBtn.classList.toggle('active', labelGroup.visible);
+      labelsBtn.innerText = labelGroup.visible ? '🏷️ Labels: ON' : '🏷️ Labels: OFF';
+    });
+
+    const fastRenderBtn = document.getElementById('btn-fast-render');
+    fastRenderBtn.addEventListener('click', () => {
+      applyRenderMode(!turboRenderMode);
+      fastRenderBtn.classList.toggle('active', turboRenderMode);
+      fastRenderBtn.innerText = turboRenderMode ? '⚡ Turbo FPS: ON' : '⚡ Turbo FPS: OFF';
     });
 
     const autoRotateBtn = document.getElementById('btn-autorotate');
     autoRotateBtn.addEventListener('click', () => {
+      if (droneFlightState.active) toggleDroneFlight(false);
+      controls.enableDamping = true;
       controls.autoRotate = !controls.autoRotate;
-      if (controls.autoRotate) {
-        autoRotateBtn.classList.add('active');
-        autoRotateBtn.innerText = '⟳ Auto-Rotate: ON';
-      } else {
-        autoRotateBtn.classList.remove('active');
-        autoRotateBtn.innerText = '⟳ Auto-Rotate: OFF';
-      }
+      autoRotateBtn.classList.toggle('active', controls.autoRotate);
+      autoRotateBtn.innerText = controls.autoRotate ? '⟳ Auto-Rotate: ON' : '⟳ Auto-Rotate: OFF';
     });
 
     document.getElementById('btn-reset').addEventListener('click', () => {
+      toggleDroneFlight(false);
+      cameraFlight.active = false;
+      infoCard.classList.remove('visible');
+      activePinIndex = -1;
+      hotspotItems.forEach(h => h.el.classList.remove('selected'));
+
+      controls.enableDamping = false;
       camera.position.copy(initialCameraState.pos);
       controls.target.copy(initialCameraState.target);
       controls.update();
+      controls.enableDamping = true;
+      runOcclusionCheck();
+    });
+
+    // Coordinate Picker Helper
+    let pickMode = false;
+    const pickBtn = document.getElementById('btn-pick');
+    const coordToast = document.getElementById('coord-toast');
+
+    pickBtn.addEventListener('click', () => {
+      pickMode = !pickMode;
+      pickBtn.classList.toggle('active', pickMode);
+      pickBtn.innerText = pickMode ? '🎯 Pick Coord: ON' : '🎯 Pick Coord: OFF';
+      if (!pickMode) coordToast.style.display = 'none';
+    });
+
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      if ((!pickMode && !e.shiftKey) || !loadedModel) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      const pointer = new THREE.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1
+      );
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObject(loadedModel, true);
+      if (hits.length > 0) {
+        const pt = hits[0].point;
+        const snippet = `new THREE.Vector3(${pt.x.toFixed(2)}, ${pt.y.toFixed(2)}, ${pt.z.toFixed(2)})`;
+        coordToast.style.display = 'block';
+        coordToast.innerText = `Copied: ${snippet}`;
+        navigator.clipboard?.writeText(snippet).catch(() => {});
+      }
     });
 
     window.addEventListener('resize', () => {
@@ -595,9 +1366,75 @@
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
+    // 11. Main Render & Animation Loop + Live FPS Monitor
+    const clock = new THREE.Clock();
+    const desiredCamPos = new THREE.Vector3();
+    const desiredLookPos = new THREE.Vector3();
+    const forwardVec = new THREE.Vector3();
+
+    let fpsFrames = 0;
+    let fpsTimer = 0;
+
     function animate() {
       requestAnimationFrame(animate);
-      controls.update();
+      const dt = Math.min(clock.getDelta(), 0.05);
+
+      // Live FPS badge counter (updates every 0.8s)
+      fpsFrames++;
+      fpsTimer += dt;
+      if (fpsTimer >= 0.8) {
+        const fps = Math.round(fpsFrames / fpsTimer);
+        if (!isUserInteracting && touchBadge.style.display !== 'none') {
+          touchText.innerText = `${fps} FPS • ${turboRenderMode ? 'Turbo' : 'Lit'}`;
+        }
+        fpsFrames = 0;
+        fpsTimer = 0;
+      }
+
+      if (cameraFlight.active) {
+        cameraFlight.progress = Math.min(1, cameraFlight.progress + dt * 1.5);
+        const ease = 1 - Math.pow(1 - cameraFlight.progress, 3);
+        camera.position.lerpVectors(cameraFlight.startPos, cameraFlight.endPos, ease);
+        controls.target.lerpVectors(cameraFlight.startTarget, cameraFlight.endTarget, ease);
+        camera.lookAt(controls.target);
+
+        if (cameraFlight.progress >= 1) {
+          cameraFlight.active = false;
+          controls.enableDamping = true;
+          controls.update();
+          runOcclusionCheck();
+        }
+      } else if (droneFlightState.active && droneFlightState.camCurve) {
+        droneFlightState.u = (droneFlightState.u + dt * droneFlightState.speed) % 1;
+        droneFlightState.camCurve.getPointAt(droneFlightState.u, desiredCamPos);
+        droneFlightState.lookCurve.getPointAt(droneFlightState.u, desiredLookPos);
+
+        const smoothFactor = 1 - Math.exp(-6.0 * dt);
+        camera.position.lerp(desiredCamPos, smoothFactor);
+        controls.target.lerp(desiredLookPos, smoothFactor);
+        camera.lookAt(controls.target);
+
+        if (droneFlightState.droneMarker) {
+          const leadU = (droneFlightState.u + 0.035) % 1;
+          droneFlightState.camCurve.getPointAt(leadU, droneFlightState.droneMarker.position);
+        }
+
+        camera.getWorldDirection(forwardVec);
+        const hdgRad = Math.atan2(forwardVec.x, -forwardVec.z);
+        const hdgDeg = Math.round(((hdgRad * 180 / Math.PI) + 360) % 360);
+        document.getElementById('hud-heading').textContent = `HDG ${String(hdgDeg).padStart(3, '0')}°`;
+        document.getElementById('hud-alt').textContent = `${camera.position.y.toFixed(1)} m`;
+      } else {
+        controls.update();
+        if (!isUserInteracting && occlusionCooldown > 0) {
+          occlusionCooldown -= dt;
+          if (occlusionCooldown <= 0) {
+            runOcclusionCheck();
+          }
+        }
+      }
+
+      updateHotspotsProjection();
       renderer.render(scene, camera);
     }
     animate();
